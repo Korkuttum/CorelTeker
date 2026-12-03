@@ -1,0 +1,44 @@
+name: Build & Release
+
+on:
+  push:
+    tags: ["v*"]        # v1.0.0 gibi bir etiket gönderilince derle ve release yayınla
+  workflow_dispatch:    # elle çalıştırılırsa sadece derler (release yayınlamaz)
+
+permissions:
+  contents: write       # release oluşturmak için
+
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build (universal: Apple Silicon + Intel)
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          if [ "$REF_TYPE" = "tag" ]; then VERSION="${REF_NAME#v}"; else VERSION="0.0.0-dev"; fi
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          UNIVERSAL=1 VERSION="$VERSION" OUT_DIR="$PWD/dist" SIGN_IDENTITY=- ./build.sh
+          lipo -archs dist/CorelTeker.app/Contents/MacOS/CorelTeker
+          ditto -c -k --keepParent dist/CorelTeker.app "dist/CorelTeker-$VERSION-macos.zip"
+          (cd dist && shasum -a 256 "CorelTeker-$VERSION-macos.zip" > "CorelTeker-$VERSION-macos.zip.sha256")
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CorelTeker-macos
+          path: |
+            dist/*.zip
+            dist/*.sha256
+
+      - name: Publish release
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          gh release create "$TAG" dist/*.zip dist/*.sha256 \
+            --title "CorelTeker $TAG" \
+            --generate-notes
